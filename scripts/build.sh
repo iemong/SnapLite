@@ -1,13 +1,36 @@
 #!/bin/bash
 set -euo pipefail
+
 cd "$(dirname "$0")/.."
+
+CONFIGURATION="release"
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --debug)
+            CONFIGURATION="debug"
+            shift
+            ;;
+        --release)
+            CONFIGURATION="release"
+            shift
+            ;;
+        *)
+            echo "Unknown option: $1" >&2
+            exit 2
+            ;;
+    esac
+done
+
 export CLANG_MODULE_CACHE_PATH="$PWD/.build/clang-cache"
 export SWIFTPM_MODULECACHE_OVERRIDE="$PWD/.build/module-cache"
-swift build -c release --disable-sandbox
-app="$PWD/dist/SnapLite.app"
-mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-cp .build/release/SnapLite "$app/Contents/MacOS/SnapLite"
-cat > "$app/Contents/Info.plist" <<'PLIST'
+
+swift build -c "$CONFIGURATION" --disable-sandbox
+
+APP="$PWD/dist/SnapLite.app"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+cp ".build/$CONFIGURATION/SnapLite" "$APP/Contents/MacOS/SnapLite"
+
+cat > "$APP/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
@@ -22,8 +45,8 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>LSUIElement</key><true/>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSScreenCaptureUsageDescription</key><string>スクリーンショット、録画、OCRのために選択した画面を取得します。</string>
-<key>NSMicrophoneUsageDescription</key><string>録画でマイクを選択した場合に音声を収録します。</string>
 </dict></plist>
 PLIST
-codesign --force --sign - "$app"
-printf 'Built: %s\n' "$app"
+
+codesign --force --sign - "$APP"
+printf 'Built (%s): %s\n' "$CONFIGURATION" "$APP"

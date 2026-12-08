@@ -1,6 +1,6 @@
-.build/
-.swiftpm/
-dist/
-verification/
+/.build/
+/.swiftpm/
+/dist/
+/verification/
 .DS_Store
 *.xcodeproj
