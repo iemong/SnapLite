@@ -17,7 +17,7 @@ final class WelcomeWindowController {
         }
 
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 460, height: 410),
+            contentRect: NSRect(x: 0, y: 0, width: 470, height: 430),
             styleMask: [.titled, .closable],
             backing: .buffered,
             defer: false
@@ -29,12 +29,12 @@ final class WelcomeWindowController {
         title.font = .systemFont(ofSize: 25, weight: .bold)
 
         let subtitle = NSTextField(
-            wrappingLabelWithString: "スクリーンショット、録画、OCR。\n必要な操作を、メニューバーからすぐに。"
+            wrappingLabelWithString: "クイックオーバーレイからのD&D、ピン留め、注釈・背景仕上げ、OCRまで。\n必要な操作を、メニューバーからすぐに。"
         )
         subtitle.textColor = .secondaryLabelColor
 
         let capture = actionButton("範囲を撮影    ⌃⇧⌘4", "viewfinder", target: self, action: #selector(captureRegionAction))
-        let record = actionButton("画面を録画", "record.circle", target: self, action: #selector(startRecordingAction))
+        let record = actionButton("画面を録画    ⌃⇧⌘7", "record.circle", target: self, action: #selector(startRecordingAction))
         let ocr = actionButton("範囲から文字を認識    ⌃⇧⌘6", "text.viewfinder", target: self, action: #selector(captureOCRAction))
         let open = actionButton("画像を開いて試す", "photo", target: self, action: #selector(importImageAction))
         let preferences = actionButton("OCRの設定", "gearshape", target: self, action: #selector(showSettingsAction))

@@ -65,6 +65,72 @@ final class CaptureDocumentTests: XCTestCase {
         XCTAssertEqual(before.colorAt(x: 100, y: 40), after.colorAt(x: 100, y: 40))
     }
 
+    func testCounterAutoNumberingAndHighlightAndTextRendering() throws {
+        let doc = CaptureDocument(image: fixture())
+        XCTAssertEqual(doc.nextCounterNumber, 1)
+
+        doc.add(Mark(tool: .counter, start: CGPoint(x: 25, y: 25), end: CGPoint(x: 25, y: 25)))
+        XCTAssertEqual(doc.marks.last?.number, 1)
+        XCTAssertEqual(doc.nextCounterNumber, 2)
+
+        doc.add(Mark(tool: .counter, start: CGPoint(x: 60, y: 40), end: CGPoint(x: 60, y: 40)))
+        XCTAssertEqual(doc.marks.last?.number, 2)
+        XCTAssertEqual(doc.nextCounterNumber, 3)
+
+        doc.undo()
+        XCTAssertEqual(doc.nextCounterNumber, 2)
+
+        doc.add(Mark(tool: .highlight, start: CGPoint(x: 10, y: 10), end: CGPoint(x: 80, y: 30), color: .systemYellow))
+        doc.add(Mark(tool: .text, start: CGPoint(x: 20, y: 50), end: CGPoint(x: 20, y: 50), text: "Note"))
+        let png = try XCTUnwrap(doc.png())
+        XCTAssertFalse(png.isEmpty)
+    }
+
+    func testSelectHitTestMoveAndRemoveWithUndoRedo() throws {
+        let doc = CaptureDocument(image: fixture())
+        let arrow = Mark(tool: .arrow, start: CGPoint(x: 10, y: 10), end: CGPoint(x: 80, y: 10))
+        doc.add(arrow)
+
+        XCTAssertEqual(doc.hitTestMark(at: CGPoint(x: 45, y: 12))?.id, arrow.id)
+        XCTAssertNil(doc.hitTestMark(at: CGPoint(x: 45, y: 60)))
+
+        doc.moveMark(id: arrow.id, dx: 0, dy: 40)
+        XCTAssertNil(doc.hitTestMark(at: CGPoint(x: 45, y: 12)))
+        XCTAssertEqual(doc.hitTestMark(at: CGPoint(x: 45, y: 50))?.id, arrow.id)
+
+        doc.undo()
+        XCTAssertEqual(doc.hitTestMark(at: CGPoint(x: 45, y: 12))?.id, arrow.id)
+
+        doc.removeMark(id: arrow.id)
+        XCTAssertTrue(doc.marks.isEmpty)
+        doc.undo()
+        XCTAssertEqual(doc.marks.count, 1)
+    }
+
+    func testCropAndBackgroundOutputDimensionsAndUndo() throws {
+        let doc = CaptureDocument(image: fixture())
+        XCTAssertEqual(doc.outputSize, CGSize(width: 120, height: 80))
+
+        doc.setCrop(CGRect(x: 10, y: 10, width: 60, height: 40))
+        XCTAssertEqual(doc.outputSize, CGSize(width: 60, height: 40))
+
+        doc.setBackground(BackgroundStyle(preset: .sunset, padding: 32, cornerRadius: 16, shadowEnabled: true))
+        XCTAssertEqual(doc.outputSize, CGSize(width: 124, height: 104))
+
+        let decoded = try XCTUnwrap(NSBitmapImageRep(data: XCTUnwrap(doc.png())))
+        XCTAssertEqual(decoded.pixelsWide, 124)
+        XCTAssertEqual(decoded.pixelsHigh, 104)
+
+        doc.undo() // undo background
+        XCTAssertEqual(doc.outputSize, CGSize(width: 60, height: 40))
+        doc.undo() // undo crop
+        XCTAssertEqual(doc.outputSize, CGSize(width: 120, height: 80))
+
+        // Tiny crop below 16px should be ignored
+        doc.setCrop(CGRect(x: 0, y: 0, width: 10, height: 10))
+        XCTAssertNil(doc.cropRect)
+    }
+
     func testCanvasGeometryHandlesZeroAndTinyBoundsAndClampsPoints() {
         XCTAssertEqual(
             CanvasGeometry.imageRect(in: CGRect(x: 0, y: 0, width: 40, height: 40), imageSize: CGSize(width: 100, height: 100)),
@@ -93,6 +159,31 @@ final class CaptureDocumentTests: XCTestCase {
             CanvasGeometry.imagePoint(from: CGPoint(x: 10, y: 10), imageRect: .zero, imageSize: CGSize(width: 400, height: 200)),
             .zero
         )
+    }
+
+    func testCanvasGeometryDocumentAndViewPointRoundTripWithCropAndPadding() {
+        let visibleRect = CGRect(x: 20, y: 10, width: 100, height: 60)
+        let padding: CGFloat = 20
+        let outputSize = CGSize(width: 140, height: 100)
+        let imageRect = CGRect(x: 100, y: 50, width: 280, height: 200)
+
+        let docPoint = CGPoint(x: 70, y: 40)
+        let viewPt = CanvasGeometry.viewPoint(
+            from: docPoint,
+            imageRect: imageRect,
+            outputSize: outputSize,
+            visibleRect: visibleRect,
+            contentPadding: padding
+        )
+        let roundTrip = CanvasGeometry.documentPoint(
+            from: viewPt,
+            imageRect: imageRect,
+            outputSize: outputSize,
+            visibleRect: visibleRect,
+            contentPadding: padding
+        )
+        XCTAssertEqual(roundTrip.x, docPoint.x, accuracy: 0.001)
+        XCTAssertEqual(roundTrip.y, docPoint.y, accuracy: 0.001)
     }
 
     func testDemoFixtureProducesExpectedDimensionsAndPNG() throws {

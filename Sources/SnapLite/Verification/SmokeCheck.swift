@@ -36,44 +36,83 @@ enum SmokeCheck {
         }
         welcome.close()
 
-        // 2. Demo document & preview panel render
+        // 2. Quick Access Overlay render
         let document = DemoFixture.makeDocument()
-        let preview = PreviewPanelController()
-        preview.show(document: document)
-        if let panel = preview.panel {
-            let filename = "preview.png"
-            try render(panel, to: directory.appendingPathComponent(filename))
-            artifacts["preview"] = filename
-            checks.append(.init(name: "preview_render", passed: true, detail: "Rendered preview panel"))
-        }
-        preview.close()
+        let quickAccess = QuickAccessOverlayController()
+        let quickPanel = quickAccess.show(document: document)
+        let quickFilename = "quick-access.png"
+        try render(quickPanel, to: directory.appendingPathComponent(quickFilename))
+        artifacts["quickAccess"] = quickFilename
+        checks.append(.init(name: "quick_access_render", passed: true, detail: "Rendered quick access overlay card"))
+        quickAccess.dismissAll()
 
-        // 3. Editor render with annotations
+        // 3. Pin Screenshot window render
+        let pinnedManager = PinnedWindowManager()
+        let pinnedController = pinnedManager.pin(document: document)
+        if let pinnedWindow = pinnedController.window {
+            let filename = "pinned.png"
+            try render(pinnedWindow, to: directory.appendingPathComponent(filename))
+            artifacts["pinned"] = filename
+            checks.append(.init(name: "pinned_render", passed: true, detail: "Rendered pinned screenshot window"))
+        }
+        pinnedManager.closeAll()
+
+        // 4. Annotations (arrow, rectangle, highlight, counter 1/2, text, pixelate) & base PNG export
+        document.add(Mark(tool: .highlight, start: CGPoint(x: 75, y: 535), end: CGPoint(x: 615, y: 595), color: ColorPalette.swatches[2].color))
+        document.add(Mark(tool: .arrow, start: CGPoint(x: 830, y: 510), end: CGPoint(x: 550, y: 365), color: ColorPalette.swatches[0].color))
+        document.add(Mark(tool: .rectangle, start: CGPoint(x: 100, y: 330), end: CGPoint(x: 420, y: 395), color: ColorPalette.swatches[4].color))
+        document.add(Mark(tool: .counter, start: CGPoint(x: 92, y: 398), end: CGPoint(x: 92, y: 398), color: ColorPalette.swatches[0].color))
+        document.add(Mark(tool: .counter, start: CGPoint(x: 845, y: 515), end: CGPoint(x: 845, y: 515), color: ColorPalette.swatches[4].color))
+        document.add(Mark(tool: .text, start: CGPoint(x: 670, y: 340), end: CGPoint(x: 670, y: 340), text: "CleanShot 風に注釈", color: ColorPalette.swatches[3].color))
+        document.add(Mark(tool: .pixelate, start: CGPoint(x: 105, y: 200), end: CGPoint(x: 480, y: 245)))
+
+        guard let basePNG = document.png() else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        let annotatedFilename = "annotated.png"
+        try basePNG.write(to: directory.appendingPathComponent(annotatedFilename))
+        artifacts["annotated"] = annotatedFilename
+        checks.append(.init(name: "png_export", passed: true, detail: "Exported \(basePNG.count) bytes PNG (1200x740)"))
+
+        // 5. Background style export & editor render
+        document.setBackground(BackgroundStyle(preset: .sunset, padding: 64, cornerRadius: 16, shadowEnabled: true))
+        guard let bgPNG = document.png(),
+              let bgRep = NSBitmapImageRep(data: bgPNG),
+              bgRep.pixelsWide == 1328,
+              bgRep.pixelsHigh == 868
+        else {
+            throw SnapLiteError(message: "背景付きPNGの書き出しサイズが一致しません")
+        }
+        let bgFilename = "annotated-background.png"
+        try bgPNG.write(to: directory.appendingPathComponent(bgFilename))
+        artifacts["annotatedBackground"] = bgFilename
+        checks.append(.init(name: "background_export", passed: true, detail: "Exported \(bgRep.pixelsWide)x\(bgRep.pixelsHigh) sunset background PNG"))
+
         let editor = EditorController(document: document)
         editor.showWindow(nil)
-        document.add(Mark(tool: .arrow, start: CGPoint(x: 830, y: 510), end: CGPoint(x: 550, y: 365)))
-        document.add(Mark(tool: .rectangle, start: CGPoint(x: 100, y: 330), end: CGPoint(x: 420, y: 395), color: .systemBlue))
-        document.add(Mark(tool: .pixelate, start: CGPoint(x: 105, y: 200), end: CGPoint(x: 480, y: 245)))
         editor.refresh()
-
         if let window = editor.window {
             let filename = "editor.png"
             try render(window, to: directory.appendingPathComponent(filename))
             artifacts["editor"] = filename
-            checks.append(.init(name: "editor_render", passed: true, detail: "Rendered editor window"))
+            checks.append(.init(name: "editor_render", passed: true, detail: "Rendered editor window with background style"))
         }
 
-        // 4. Annotated PNG export
-        guard let png = document.png() else {
-            throw CocoaError(.fileWriteUnknown)
+        // 6. Crop & undo round-trip
+        let beforeCropSize = document.outputSize
+        document.setCrop(CGRect(x: 80, y: 160, width: 640, height: 320))
+        guard Int(round(document.outputSize.width)) == 640 + 128 else {
+            throw SnapLiteError(message: "切り抜き後の出力幅が期待値と一致しません")
         }
-        let annotatedFilename = "annotated.png"
-        try png.write(to: directory.appendingPathComponent(annotatedFilename))
-        artifacts["annotated"] = annotatedFilename
-        checks.append(.init(name: "png_export", passed: true, detail: "Exported \(png.count) bytes PNG"))
+        document.undo()
+        guard document.outputSize == beforeCropSize else {
+            throw SnapLiteError(message: "切り抜きUndoで元のサイズに戻りませんでした")
+        }
+        checks.append(.init(name: "crop_and_undo", passed: true, detail: "Verified crop and undo restoration"))
 
-        // 5. Local Apple Vision OCR & OCR result window render
-        let recognized = try OCRService.local(document.image)
+        // 7. Local Apple Vision OCR & OCR result window render (using clean image)
+        let cleanDocument = DemoFixture.makeDocument()
+        let recognized = try OCRService.local(cleanDocument.image)
         guard recognized.contains("Ready for review"),
               recognized.contains("contact@example.com"),
               recognized.contains("日本語")
@@ -96,7 +135,7 @@ enum SmokeCheck {
         }
         ocrWindow.close()
 
-        // 6. Clipboard round-trip (isolated pasteboard by default)
+        // 8. Clipboard round-trip (isolated pasteboard by default)
         let pasteboard: NSPasteboard
         if touchGeneralPasteboard {
             pasteboard = .general
@@ -115,8 +154,8 @@ enum SmokeCheck {
         guard copiedOK,
               let copied = NSImage(pasteboard: pasteboard),
               let cg = copied.cgImage(forProposedRect: nil, context: nil, hints: nil),
-              cg.width == document.image.width,
-              cg.height == document.image.height
+              cg.width == Int(round(document.outputSize.width)),
+              cg.height == Int(round(document.outputSize.height))
         else {
             throw SnapLiteError(message: "画像コピーの読み戻しに失敗しました")
         }
@@ -128,7 +167,21 @@ enum SmokeCheck {
 
         editor.close()
 
-        // 7. Settings window render (isolated defaults & in-memory secret store)
+        // 9. History store round-trip (isolated temporary directory)
+        let historyDir = directory.appendingPathComponent("history-smoke", isDirectory: true)
+        let historyStore = CaptureHistoryStore(directory: historyDir, maxEntries: 5)
+        let entry = try historyStore.record(document: cleanDocument)
+        guard historyStore.entries().count == 1,
+              let reloaded = historyStore.loadDocument(for: entry),
+              reloaded.image.width == cleanDocument.image.width
+        else {
+            throw SnapLiteError(message: "撮影履歴の保存・読込に失敗しました")
+        }
+        try historyStore.clear()
+        try? FileManager.default.removeItem(at: historyDir)
+        checks.append(.init(name: "history_roundtrip", passed: true, detail: "Verified isolated capture history record/load/clear"))
+
+        // 10. Settings window render (isolated defaults & in-memory secret store)
         let suiteName = "local.SnapLite.self-check.\(UUID().uuidString)"
         let isolatedDefaults = UserDefaults(suiteName: suiteName)!
         defer {
@@ -147,7 +200,7 @@ enum SmokeCheck {
         }
         settings.close()
 
-        // 8. Recording controller selection / countdown / cancel & panel render
+        // 11. Recording controller selection / countdown / cancel & panel render
         if let screen = NSScreen.main {
             let recording = RecordingController()
             recording.present()
@@ -180,8 +233,8 @@ enum SmokeCheck {
             checks: checks,
             artifacts: artifacts,
             metrics: .init(
-                imageWidth: document.image.width,
-                imageHeight: document.image.height,
+                imageWidth: Int(round(document.outputSize.width)),
+                imageHeight: Int(round(document.outputSize.height)),
                 markCount: document.marks.count,
                 ocrCharacterCount: recognized.count
             )
@@ -189,7 +242,7 @@ enum SmokeCheck {
 
         let reportData = try report.encodedJSON()
         try reportData.write(to: directory.appendingPathComponent("report.json"), options: .atomic)
-        try "PASS: editor render, preview render, welcome render, ocr window render, PNG export, local OCR, clipboard round-trip, settings render, recording selection/countdown/cancel\n"
+        try "PASS: welcome, quick-access, pinned, editor, background, crop, local OCR, clipboard, history, settings, recording\n"
             .write(to: directory.appendingPathComponent("result.txt"), atomically: true, encoding: .utf8)
 
         return report

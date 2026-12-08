@@ -2,7 +2,7 @@
 
 ## プロジェクト概要
 
-**SnapLite** — CleanShot X の「撮る → 注釈 → コピー」を参考に、スクリーンショット・画面のみの録画・OCR に絞った macOS ネイティブアプリ（Swift / AppKit、外部依存なし）。
+**SnapLite** — CleanShot X の「撮る → すぐ使う / 貼る / 整える」体験を参考に、スクリーンショット（Quick Access Overlay + D&D / Pin Screenshot / 注釈・背景仕上げ）・画面のみの録画・OCR に絞った macOS ネイティブアプリ（Swift / AppKit、外部依存なし）。
 
 ## モジュール構成
 
@@ -11,8 +11,10 @@
 - **`SnapLiteCore`** (`Sources/SnapLiteCore/`): UI ウィンドウに依存しないドメインロジック・純粋関数・永続化・API クライアント層。単体テストはこのターゲットのみをテストする。
   - `SnapLiteError.swift`: 統一エラー型 `SnapLiteError`
   - `LaunchMode.swift`: CLI 引数パーサ（`--demo`, `--self-check`, `--touch-clipboard`, `--recording-check`, `--recording-fixture`）
-  - `Annotation.swift`: `Tool`, `Mark`, `CanvasGeometry`
-  - `CaptureDocument.swift`: 注釈モデル・Undo/Redo・遅延モザイク生成・PNG 書き出し
+  - `Annotation.swift`: `Tool`（選択・矢印・枠・ハイライト・番号・文字・モザイク・切り抜き）、`StrokeWidthPreset`、`ColorPalette`、`Mark`（ヒットテスト・平行移動）、`CanvasGeometry`
+  - `BackgroundStyle.swift`: CleanShot X 風グラデーション背景（Sunset / Ocean / Lavender / Mint / Midnight）・余白・角丸・影の設定型
+  - `CaptureDocument.swift`: 非破壊スナップショットベースの注釈・切り抜き・背景・Undo/Redo・遅延モザイク生成・PNG 書き出し
+  - `CaptureHistory.swift`: ローカル撮影履歴の永続化（`CaptureHistoryStore`）
   - `DemoFixture.swift`: 検証・デモ用の合成ドキュメント生成
   - `OCRSettings.swift`: `OCRProvider`, `OCRSettings`（`UserDefaults` 注入対応）
   - `KeyStore.swift`: `SecretStore` プロトコルと `KeychainSecretStore`
@@ -23,7 +25,7 @@
 - **`SnapLite`** (`Sources/SnapLite/`): `@main` を含む AppKit UI・キャプチャ・録画・検証ハーネス層。
   - `App/`: `SnapLiteMain.swift`, `AppDelegate.swift`, `HotKeyManager.swift`
   - `Capture/`: `ScreenCaptureRunner.swift`
-  - `UI/`: `UIHelpers.swift`, `CanvasView.swift`, `EditorController.swift`, `PreviewPanelController.swift`, `OCRResultWindowController.swift`, `WelcomeWindowController.swift`, `SettingsController.swift`
+  - `UI/`: `UIHelpers.swift`, `QuickAccessOverlayController.swift`, `PinnedWindowController.swift`, `CanvasView.swift`, `EditorController.swift`, `OCRResultWindowController.swift`, `WelcomeWindowController.swift`, `SettingsController.swift`
   - `Recording/`: `RegionSelectionView.swift`, `RegionRecorder.swift`, `RecordingController.swift`
   - `Verification/`: `SmokeCheck.swift`, `RecordingCheck.swift`
 - **`SnapLiteCoreTests`** (`Tests/SnapLiteCoreTests/`): `SnapLiteCore` に対する XCTest 群（`@main` を持つ `SnapLite` 実行ターゲットには依存させない）。
@@ -48,13 +50,13 @@
 3. `dist/SnapLite.app/Contents/MacOS/SnapLite --self-check verification/latest` を実行
 
 生成物（`verification/latest/` 配下、`.gitignore` 対象）:
-- `report.json`: 各チェック項目（`passed: true/false`）、生成ファイル、画像寸法・注釈数・OCR文字数
+- `report.json`: 各チェック項目（`passed: true/false`）、生成ファイル、出力寸法・注釈数・OCR文字数
 - `result.txt`: 1行サマリ
 - `ocr.txt`: Apple Vision による実認識テキスト
-- `welcome.png`, `preview.png`, `editor.png`, `annotated.png`, `ocr-window.png`, `settings.png`, `recording-panel.png`
+- `welcome.png`, `quick-access.png`, `pinned.png`, `editor.png`, `annotated.png`, `annotated-background.png`, `ocr-window.png`, `settings.png`, `recording-panel.png`
 
 ### 3. UI 視覚確認と制限事項
-`verification/latest/*.png` を画像として読み込み、`editor.png` / `annotated.png` / `welcome.png` / `recording-panel.png` などの描画結果を確認する。
+`verification/latest/*.png` を画像として読み込み、`quick-access.png` / `pinned.png` / `editor.png` / `annotated-background.png` / `welcome.png` などの描画結果を確認する。
 - **注意**: `SmokeCheck.render` は AppKit の `cacheDisplay` を使用しているため、macOS のバージョンによっては一部の OS 標準コントロール（ボタン、セグメントコントロール、ウィンドウ背景など）が写らない・透過することがある。OS コントロールを含む実画面の外観確認が必要な場合は、ビルド後に `open dist/SnapLite.app --args --demo` で目視確認する。
 
 ### 4. リリースビルド確認
@@ -73,8 +75,8 @@
 
 ## 守るべき不変条件
 
-- **ローカル完結・プライバシー保護**: 初期設定の OCR は Apple Vision（オフライン）を使用。Gemini API はユーザーが明示的に選択・キー保存した場合のみ通信し、API キーは macOS Keychain（`local.SnapLite.gemini`）のみに保存してファイルやログに出力しない。
-- **元ピクセル寸法の維持**: 書き出し PNG およびクリップボードコピーは元の画像ピクセル寸法を保持する。
-- **非破壊検証**: `--self-check` は既定で隔離された名前付きペーストボード・一時 `UserDefaults` スイート・インメモリ `SecretStore` を使い、ユーザーの一般クリップボードやアプリ設定・Keychain を書き換えない（一般クリップボードを検証したい場合のみ `--touch-clipboard` を明示する）。
+- **ローカル完結・プライバシー保護**: 初期設定の OCR は Apple Vision（オフライン）を使用。Gemini API はユーザーが明示的に選択・キー保存した場合のみ通信し、API キーは macOS Keychain（`local.SnapLite.gemini`）のみに保存してファイルやログに出力しない。履歴 PNG もローカルの `~/Library/Application Support/SnapLite/History` のみに保存する。
+- **元ピクセル寸法の維持**: 背景なし・切り抜きなしの書き出し PNG およびクリップボードコピーは元の画像ピクセル寸法を保持する。
+- **非破壊検証**: `--self-check` は既定で隔離された名前付きペーストボード・一時 `UserDefaults` スイート・一時履歴ディレクトリ・インメモリ `SecretStore` を使い、ユーザーの一般クリップボードやアプリ設定・履歴・Keychain を書き換えない（一般クリップボードを検証したい場合のみ `--touch-clipboard` を明示する）。
 - **録画時の除外**: `RegionRecorder` は自プロセスのウィンドウ（選択枠・HUD パネル）を `SCContentFilter` で除外し、音声は収録しない。
 - **モジュール境界**: `SnapLiteCore` には `NSWindowController` / `NSStatusBar` 等のアプリライフサイクル依存を持ち込まない。テストターゲットは `SnapLiteCore` のみを参照する。

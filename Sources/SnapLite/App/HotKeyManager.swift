@@ -6,6 +6,7 @@ final class HotKeyManager {
         case captureRegion = 1
         case captureWindow = 2
         case captureOCR = 3
+        case startRecording = 4
 
         var keyCode: Int {
             switch self {
@@ -15,6 +16,8 @@ final class HotKeyManager {
                 return kVK_ANSI_5
             case .captureOCR:
                 return kVK_ANSI_6
+            case .startRecording:
+                return kVK_ANSI_7
             }
         }
     }
