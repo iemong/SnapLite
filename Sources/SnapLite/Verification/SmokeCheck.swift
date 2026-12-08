@@ -88,7 +88,14 @@ enum SmokeCheck {
         artifacts["annotatedBackground"] = bgFilename
         checks.append(.init(name: "background_export", passed: true, detail: "Exported \(bgRep.pixelsWide)x\(bgRep.pixelsHigh) sunset background PNG"))
 
-        let editor = EditorController(document: document)
+        let suiteName = "local.SnapLite.self-check.\(UUID().uuidString)"
+        let isolatedDefaults = UserDefaults(suiteName: suiteName)!
+        defer {
+            isolatedDefaults.removePersistentDomain(forName: suiteName)
+        }
+        let isolatedAISettings = AISettings(defaults: isolatedDefaults)
+
+        let editor = EditorController(document: document, aiSettings: isolatedAISettings)
         editor.showWindow(nil)
         editor.refresh()
         if let window = editor.window {
@@ -96,6 +103,14 @@ enum SmokeCheck {
             try render(window, to: directory.appendingPathComponent(filename))
             artifacts["editor"] = filename
             checks.append(.init(name: "editor_render", passed: true, detail: "Rendered editor window with background style"))
+
+            editor.setInstructionPanelVisible(true)
+            editor.formatInstructionBrief("右のカードのボタン余白をもう少し広くして、視認性を上げたいです。")
+            let instructionFilename = "editor-instruction.png"
+            try render(window, to: directory.appendingPathComponent(instructionFilename))
+            artifacts["editorInstruction"] = instructionFilename
+            checks.append(.init(name: "instruction_panel_render", passed: true, detail: "Rendered editor with instruction brief panel"))
+            editor.setInstructionPanelVisible(false)
         }
 
         // 6. Crop & undo round-trip
@@ -182,14 +197,9 @@ enum SmokeCheck {
         checks.append(.init(name: "history_roundtrip", passed: true, detail: "Verified isolated capture history record/load/clear"))
 
         // 10. Settings window render (isolated defaults & in-memory secret store)
-        let suiteName = "local.SnapLite.self-check.\(UUID().uuidString)"
-        let isolatedDefaults = UserDefaults(suiteName: suiteName)!
-        defer {
-            isolatedDefaults.removePersistentDomain(forName: suiteName)
-        }
         let settings = SettingsController(
-            settings: OCRSettings(defaults: isolatedDefaults),
-            secretStore: SmokeSecretStore()
+            aiSettings: isolatedAISettings,
+            secretStoreProvider: { _ in SmokeSecretStore() }
         )
         settings.showWindow(nil)
         if let window = settings.window {

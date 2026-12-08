@@ -2,44 +2,53 @@ import AppKit
 import SnapLiteCore
 
 final class SettingsController: NSWindowController {
-    private let settings: OCRSettings
-    private let secretStore: SecretStore
-    let provider = NSPopUpButton()
-    let model: NSTextField
-    let key = NSSecureTextField()
-    let feedback = NSTextField(labelWithString: "")
+    private let aiSettings: AISettings
+    private let secretStoreProvider: (AIProviderKind) -> SecretStore
+
+    let providerPopup = NSPopUpButton()
+    let endpointField = NSTextField()
+    let modelField = NSTextField()
+    let keyField = NSSecureTextField()
+    let feedbackLabel = NSTextField(labelWithString: "")
 
     init(
-        settings: OCRSettings = OCRSettings(),
-        secretStore: SecretStore = KeychainSecretStore()
+        aiSettings: AISettings = AISettings(),
+        secretStoreProvider: @escaping (AIProviderKind) -> SecretStore = { KeychainSecretStore.forProvider($0) }
     ) {
-        self.settings = settings
-        self.secretStore = secretStore
-        self.model = NSTextField(string: settings.geminiModel)
+        self.aiSettings = aiSettings
+        self.secretStoreProvider = secretStoreProvider
 
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 520, height: 410),
+            contentRect: NSRect(x: 0, y: 0, width: 560, height: 500),
             styleMask: [.titled, .closable],
             backing: .buffered,
             defer: false
         )
         super.init(window: window)
 
-        window.title = "SnapLite 設定"
+        window.title = "SnapLite AI / OCR 設定"
         window.isReleasedWhenClosed = false
 
-        provider.addItems(withTitles: [
-            "Apple Vision — Mac内で認識",
-            "Gemini API — Googleに画像を送信",
-        ])
-        provider.selectItem(at: settings.provider == .gemini ? 1 : 0)
+        providerPopup.addItems(withTitles: AIProviderKind.allCases.map(\.displayName))
+        if let index = AIProviderKind.allCases.firstIndex(of: aiSettings.provider) {
+            providerPopup.selectItem(at: index)
+        }
+        providerPopup.target = self
+        providerPopup.action = #selector(providerChanged)
 
-        key.placeholderString = "変更するときだけ入力（Keychainに保存）"
-        key.setAccessibilityLabel("Gemini APIキー")
-        model.setAccessibilityLabel("GeminiモデルID")
+        endpointField.stringValue = aiSettings.endpointURL
+        endpointField.placeholderString = "例: http://localhost:11434/v1"
+        endpointField.setAccessibilityLabel("AIエンドポイントURL")
+
+        modelField.stringValue = aiSettings.model
+        modelField.placeholderString = "例: gemma3:4b / claude-sonnet-4-20250514"
+        modelField.setAccessibilityLabel("AIモデルID")
+
+        keyField.placeholderString = "変更するときだけ入力（Keychainに保存 · Local LLM時は空可）"
+        keyField.setAccessibilityLabel("APIキー")
 
         let note = NSTextField(
-            wrappingLabelWithString: "Geminiを選ぶと、OCR実行時に対象画像をGoogleへ送信します。API利用料が発生する場合があります。Apple Visionはネットワークを使いません。"
+            wrappingLabelWithString: "SnapLite にクラウド共有機能はありません。ローカルのみ／Ollama 選択時は画像が外部へ送信されません。Claude / OpenAI / Gemini 選択時は、OCR・AI指示書・AI注釈の実行時のみ対象画像を送信します。"
         )
         note.textColor = .secondaryLabelColor
         note.font = .systemFont(ofSize: 12)
@@ -51,19 +60,21 @@ final class SettingsController: NSWindowController {
         buttons.spacing = 12
 
         let stack = NSStackView(views: [
-            NSTextField(labelWithString: "OCRエンジン"),
-            provider,
-            NSTextField(labelWithString: "Gemini モデルID"),
-            model,
-            NSTextField(labelWithString: "APIキー"),
-            key,
+            NSTextField(labelWithString: "AI / OCR エンジン"),
+            providerPopup,
+            NSTextField(labelWithString: "エンドポイント URL（Ollama / LM Studio / 互換 API 用）"),
+            endpointField,
+            NSTextField(labelWithString: "モデル ID"),
+            modelField,
+            NSTextField(labelWithString: "API キー（BYOK · macOS Keychain に保存）"),
+            keyField,
             note,
             buttons,
-            feedback,
+            feedbackLabel,
         ])
         stack.orientation = .vertical
         stack.alignment = .leading
-        stack.spacing = 10
+        stack.spacing = 8
         stack.translatesAutoresizingMaskIntoConstraints = false
 
         let root = window.contentView!
@@ -72,11 +83,13 @@ final class SettingsController: NSWindowController {
             stack.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 24),
             stack.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -24),
             stack.topAnchor.constraint(equalTo: root.topAnchor, constant: 20),
-            model.widthAnchor.constraint(equalTo: stack.widthAnchor),
-            key.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            endpointField.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            modelField.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            keyField.widthAnchor.constraint(equalTo: stack.widthAnchor),
             note.widthAnchor.constraint(equalTo: stack.widthAnchor),
         ])
 
+        applyFieldEnablement(for: aiSettings.provider)
         window.center()
     }
 
@@ -84,38 +97,83 @@ final class SettingsController: NSWindowController {
         fatalError("init(coder:) has not been implemented")
     }
 
+    private var selectedProvider: AIProviderKind {
+        let index = providerPopup.indexOfSelectedItem
+        guard AIProviderKind.allCases.indices.contains(index) else {
+            return .localOnly
+        }
+        return AIProviderKind.allCases[index]
+    }
+
+    @objc private func providerChanged() {
+        let provider = selectedProvider
+        endpointField.stringValue = provider.defaultEndpointURL
+        modelField.stringValue = provider.defaultModel
+        applyFieldEnablement(for: provider)
+        feedbackLabel.stringValue = ""
+    }
+
+    private func applyFieldEnablement(for provider: AIProviderKind) {
+        let usesEngine = (provider != .localOnly)
+        endpointField.isEnabled = usesEngine
+        modelField.isEnabled = usesEngine
+        keyField.isEnabled = usesEngine
+    }
+
     @objc func save() {
         do {
-            let id = model.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard OCRSettings.isValidModelID(id) else {
-                throw SnapLiteError(message: "モデルIDを確認してください")
+            let provider = selectedProvider
+            let endpoint = endpointField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            let modelID = modelField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            let store = secretStoreProvider(provider)
+
+            if provider != .localOnly {
+                guard AISettings.isValidModelID(modelID) else {
+                    throw SnapLiteError(message: "モデルIDを確認してください")
+                }
+                let secret = keyField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !secret.isEmpty {
+                    try store.save(secret)
+                    keyField.stringValue = ""
+                }
+                if provider.requiresAPIKey, (try store.read() ?? "").isEmpty {
+                    throw SnapLiteError(message: "\(provider.displayName) の API キーを入力してください")
+                }
+                let testConfig = AIConfiguration(
+                    provider: provider,
+                    endpointURL: endpoint.isEmpty ? provider.defaultEndpointURL : endpoint,
+                    model: modelID
+                )
+                let storedKey = (try store.read()) ?? ""
+                _ = try AIClient.makeOCRRequest(png: Data([1]), config: testConfig, apiKey: storedKey)
             }
-            let secret = key.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !secret.isEmpty {
-                try secretStore.save(secret)
-                key.stringValue = ""
-            }
-            let selectedProvider: OCRProvider = provider.indexOfSelectedItem == 1 ? .gemini : .appleVision
-            if selectedProvider == .gemini, try secretStore.read() == nil {
-                throw SnapLiteError(message: "Gemini APIキーを入力してください")
-            }
-            settings.geminiModel = id
-            settings.provider = selectedProvider
-            feedback.stringValue = "保存しました"
+
+            aiSettings.update(
+                provider: provider,
+                endpointURL: endpoint.isEmpty ? provider.defaultEndpointURL : endpoint,
+                model: modelID.isEmpty ? provider.defaultModel : modelID
+            )
+            feedbackLabel.stringValue = "保存しました（\(provider.displayName)）"
         } catch {
-            feedback.stringValue = error.localizedDescription
+            feedbackLabel.stringValue = error.localizedDescription
         }
     }
 
     @objc func removeKey() {
         do {
-            try secretStore.delete()
-            key.stringValue = ""
-            provider.selectItem(at: 0)
-            settings.provider = .appleVision
-            feedback.stringValue = "削除しました。Apple Visionに切り替えました"
+            let provider = selectedProvider
+            try secretStoreProvider(provider).delete()
+            keyField.stringValue = ""
+            if provider.requiresAPIKey {
+                providerPopup.selectItem(at: 0)
+                providerChanged()
+                aiSettings.provider = .localOnly
+                feedbackLabel.stringValue = "キーを削除し、ローカルのみモードに切り替えました"
+            } else {
+                feedbackLabel.stringValue = "保存済みの API キーを削除しました"
+            }
         } catch {
-            feedback.stringValue = error.localizedDescription
+            feedbackLabel.stringValue = error.localizedDescription
         }
     }
 }

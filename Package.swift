@@ -7,10 +7,16 @@ let package = Package(
     products: [
         .library(name: "SnapLiteCore", targets: ["SnapLiteCore"]),
         .executable(name: "SnapLite", targets: ["SnapLite"]),
+        .executable(name: "snaplite-cli", targets: ["snaplite-cli"]),
     ],
     targets: [
         .target(name: "SnapLiteCore"),
         .executableTarget(name: "SnapLite", dependencies: ["SnapLiteCore"]),
+        .executableTarget(
+            name: "snaplite-cli",
+            dependencies: ["SnapLiteCore"],
+            path: "Sources/snaplite-cli"
+        ),
         .testTarget(name: "SnapLiteCoreTests", dependencies: ["SnapLiteCore"]),
     ]
 )

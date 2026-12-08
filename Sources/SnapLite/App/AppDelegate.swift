@@ -9,8 +9,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let pinnedManager = PinnedWindowManager()
     private let ocrWindowController = OCRResultWindowController()
     private let welcomeController = WelcomeWindowController()
-    private let ocrSettings = OCRSettings()
-    private let secretStore: SecretStore = KeychainSecretStore()
+    private let aiSettings = AISettings()
     private let historyStore = CaptureHistoryStore(directory: CaptureHistoryStore.defaultDirectory())
 
     private var statusItem: NSStatusItem!
@@ -197,7 +196,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         _ = add("ピン留めをすべて閉じる", #selector(closeAllPinned))
         menu.addItem(.separator())
-        _ = add("設定…", #selector(showSettings), ",")
+        _ = add("AI / OCR 設定…", #selector(showSettings), ",")
         _ = add("使い方", #selector(showWelcome))
         _ = add("終了", #selector(quit), "q")
         statusItem.menu = menu
@@ -315,6 +314,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     editor.selectTool(.select)
                     return nil
                 }
+                if chars == "i" {
+                    editor.toggleInstructionPanel()
+                    return nil
+                }
                 if let number = Int(chars), (1...7).contains(number),
                    let tool = Tool(rawValue: number)
                 {
@@ -369,7 +372,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func openEditor(_ document: CaptureDocument) {
-        let editor = EditorController(document: document)
+        let editor = EditorController(document: document, aiSettings: aiSettings)
         editor.onOCR = { [weak self, weak editor] in
             if let doc = editor?.captureDocument {
                 self?.recognize(doc)
@@ -377,6 +380,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         editor.onPin = { [weak self] doc in
             self?.pinDocument(doc)
+        }
+        editor.onOpenSettings = { [weak self] in
+            self?.showSettings()
         }
         editor.onClose = { [weak self, weak editor] in
             self?.editors.removeAll { $0 === editor }
@@ -402,7 +408,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc func showSettings() {
         if settingsController == nil {
-            settingsController = SettingsController(settings: ocrSettings, secretStore: secretStore)
+            settingsController = SettingsController(aiSettings: aiSettings)
         }
         NSApp.activate(ignoringOtherApps: true)
         settingsController?.showWindow(nil)
@@ -441,11 +447,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             ocrWindowController.bringToFront()
             return
         }
-        let remote = ocrSettings.provider == .gemini
+
+        let config = aiSettings.configuration
+        let remote = (config.provider != .localOnly)
         let key: String
         do {
-            key = remote ? (try secretStore.read() ?? "") : ""
-            if remote && key.isEmpty {
+            key = remote ? (try KeychainSecretStore.forProvider(config.provider).read() ?? "") : ""
+            if config.provider.requiresAPIKey && key.isEmpty {
                 showSettings()
                 return
             }
@@ -459,7 +467,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         ocrWindowController.showLoading(remote: remote)
-        let model = ocrSettings.geminiModel
         ocrTask = Task { @MainActor [weak self] in
             guard let self else {
                 return
@@ -468,7 +475,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             do {
                 let result: String
                 if remote {
-                    result = try await OCRService.gemini(png: png, key: key, model: model)
+                    result = try await AIClient.recognizeText(png: png, config: config, apiKey: key)
                 } else {
                     result = try await Task.detached { try OCRService.local(image) }.value
                 }

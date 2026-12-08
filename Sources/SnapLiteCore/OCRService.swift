@@ -1,19 +1,62 @@
 import AppKit
 import Vision
 
+public struct OCRTextBlock: Codable, Equatable, Sendable {
+    public let text: String
+    public let x: Double
+    public let y: Double
+    public let width: Double
+    public let height: Double
+    public let confidence: Float
+
+    public init(
+        text: String,
+        x: Double,
+        y: Double,
+        width: Double,
+        height: Double,
+        confidence: Float
+    ) {
+        self.text = text
+        self.x = x
+        self.y = y
+        self.width = width
+        self.height = height
+        self.confidence = confidence
+    }
+}
+
 public enum OCRService {
     public typealias DataTransport = @Sendable (URLRequest) async throws -> (Data, URLResponse)
 
     public static func local(_ image: CGImage) throws -> String {
+        try localDetailed(image).map(\.text).joined(separator: "\n")
+    }
+
+    public static func localDetailed(_ image: CGImage) throws -> [OCRTextBlock] {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
         request.recognitionLanguages = ["ja-JP", "en-US"]
         request.usesLanguageCorrection = true
 
         try VNImageRequestHandler(cgImage: image).perform([request])
-        return (request.results ?? [])
-            .compactMap { $0.topCandidates(1).first?.string }
-            .joined(separator: "\n")
+        let imageWidth = Double(image.width)
+        let imageHeight = Double(image.height)
+
+        return (request.results ?? []).compactMap { observation in
+            guard let candidate = observation.topCandidates(1).first else {
+                return nil
+            }
+            let box = observation.boundingBox
+            return OCRTextBlock(
+                text: candidate.string,
+                x: box.minX * imageWidth,
+                y: (1.0 - box.maxY) * imageHeight,
+                width: box.width * imageWidth,
+                height: box.height * imageHeight,
+                confidence: candidate.confidence
+            )
+        }
     }
 
     public static func makeRequest(png: Data, key: String, model: String) throws -> URLRequest {

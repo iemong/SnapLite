@@ -41,18 +41,33 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
-echo "==> [1/3] Running unit tests"
+echo "==> [1/4] Running unit tests"
 ./scripts/test.sh
 
-echo "==> [2/3] Building SnapLite.app ($BUILD_FLAG)"
+echo "==> [2/4] Building SnapLite.app & snaplite CLI ($BUILD_FLAG)"
 ./scripts/build.sh "$BUILD_FLAG"
 
-echo "==> [3/3] Running non-destructive UI & OCR self-check -> $OUT_DIR"
+echo "==> [3/4] Running non-destructive UI & OCR self-check -> $OUT_DIR"
 SELF_CHECK_ARGS=(--self-check "$OUT_DIR")
 if [[ "$TOUCH_CLIPBOARD" == "true" ]]; then
     SELF_CHECK_ARGS+=(--touch-clipboard)
 fi
 "$PWD/dist/SnapLite.app/Contents/MacOS/SnapLite" "${SELF_CHECK_ARGS[@]}"
+
+echo "==> [4/4] Running bundled snaplite CLI E2E check"
+CLI="$PWD/dist/SnapLite.app/Contents/Helpers/snaplite"
+"$CLI" schema --format anthropic > "$OUT_DIR/cli-tools.json"
+"$CLI" inspect "$OUT_DIR/annotated.png" --ocr > "$OUT_DIR/cli-inspect.json"
+"$CLI" annotate "$OUT_DIR/annotated.png" \
+    --out "$OUT_DIR/cli-annotated.png" \
+    --rect "75,160,545,65,blue,4" \
+    --counter "65,155,red,3" \
+    --text "635,168,CLI自動注釈,blue" \
+    --background "ocean,48,14" > "$OUT_DIR/cli-annotate.json"
+"$CLI" brief "$OUT_DIR/annotated.png" \
+    --note "ボタンとタイトルの視認性を改善してください" \
+    --with-ocr \
+    --out "$OUT_DIR/cli-brief.md" > /dev/null
 
 if [[ -f "$OUT_DIR/report.json" ]]; then
     echo "--- report.json ---"
